@@ -190,7 +190,8 @@ A second `PreToolUse` hook, on the `Bash` matcher, runs `hooks/block-dangerous-g
 
 
 What it blocks:
-- **Destructive git ops** — `git push` (incl. `--force`), `reset --hard`, `clean -f`/`-fd`, `branch -D`, `checkout .`, `restore .`.
+- **Pushes to `main`/`master`** — from those branches, naming them as the target, or with `--all`/`--mirror`. Feature-branch pushes are allowed, including `--force`.
+- **Destructive git ops** — `reset --hard`, `clean -f`/`-fd`, `branch -D`, `checkout .`, `restore .`.
 - **Commits to `main`/`master`** — checks the current branch on `git commit` and blocks it (your CLAUDE.md forbids working on main/master).
 - **Secret-bearing files** — blocks `git add`/`git commit` of likely secrets matched by filename (`.env` and variants except `.env.example`/`.sample`/`.template`/`.dist`/`.defaults`; `*.pem`/`*.key`/`*.p12`/`*.pfx`/`*.keystore`/`*.jks`; `id_rsa`/`id_dsa`/`id_ecdsa`/`id_ed25519`; `*credentials*`, `client_secret*`, `*service-account*.json`). On `git commit` it also scans the staged file list (`git diff --cached --name-only`), catching secrets staged via `git add .`.
 
@@ -198,7 +199,7 @@ It is name-based, not content-based — it complements, not replaces, a real sec
 
 - **Ships in:** `hooks/block-dangerous-git.sh` (copy to `~/.claude/hooks/`) plus the `Bash` matcher in `settings.example.json` (merge into your own `~/.claude/settings.json`).
 - **Customize:** edit `DANGEROUS_PATTERNS` or the `secret_match` regexes in the script.
-- **Test:** `echo '{"tool_input":{"command":"git push"}}' | ~/.claude/hooks/block-dangerous-git.sh` should exit `2`.
+- **Test:** `echo '{"tool_input":{"command":"git push origin main"}}' | ~/.claude/hooks/block-dangerous-git.sh` should exit `2`.
 
 ---
 

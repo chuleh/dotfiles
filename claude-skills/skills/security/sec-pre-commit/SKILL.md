@@ -30,21 +30,21 @@ Always include the baseline. Delete the stack blocks that don't apply.
 repos:
   # Baseline
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.1
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # v8.30.1
     hooks:
       - id: gitleaks
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # v6.0.0
     hooks:
       - id: detect-private-key
   # Terraform
   - repo: https://github.com/antonbabenko/pre-commit-terraform
-    rev: v1.110.0
+    rev: 52c56ec8f239981bed34adb0ef9bfc07d80639df  # v1.110.0
     hooks:
       - id: terraform_trivy
   # Python
   - repo: https://github.com/PyCQA/bandit
-    rev: 1.9.4
+    rev: 92ae8b82fb422a639f0ed8d99e96cea769594e08  # 1.9.4
     hooks:
       - id: bandit
   # Docker: local hook, because upstream's hadolint-docker uses an untagged image
@@ -66,24 +66,15 @@ repos:
         entry: trivy config --exit-code 1 --severity HIGH,CRITICAL --misconfig-scanners kubernetes,helm .
   # GitHub Actions
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.33.1
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # v1.33.1
     hooks:
       - id: zizmor
 ```
 
 - **Bandit:** add `args: ["-c", "pyproject.toml"]` only if that file has a `[tool.bandit]` section; a missing file is an error.
+- **Pins:** tags can be moved, so keep every `rev` a full commit SHA. Update SHAs and the hadolint digest by hand; `pre-commit autoupdate --freeze` can pick an older release. Trivy runs whatever version is installed, so pin it in CI.
 
-## 4. Pin to commit SHAs
-
-Tags can be moved, so freeze every `rev` to a full commit SHA:
-
-```bash
-pre-commit autoupdate --freeze
-```
-
-This also moves each hook to the newest tag on the repo's default branch, which can be older than the latest release (gitleaks v8.30.1 became v8.30.0). Review the diff; to keep a newer tag, set `rev` to its commit SHA by hand. It skips `repo: local`: update the hadolint tag and digest by hand. Trivy runs whatever version is installed, so pin it in CI.
-
-## 5. Install and scan
+## 4. Install and scan
 
 ```bash
 pre-commit install
@@ -97,7 +88,7 @@ Triage findings with the user. If a real secret was committed, stop and tell the
 1. **Revoke and rotate it now.** Treat it as compromised, even in a private repo.
 2. Then decide whether to rewrite history. That alone is not a fix: clones, forks, and caches keep the old commits.
 
-## 6. Verify
+## 5. Verify
 
 - [ ] Existing hooks are still in `.pre-commit-config.yaml`
 - [ ] Every remote `rev` is a commit SHA, and the hadolint image has a digest

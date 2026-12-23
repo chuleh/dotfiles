@@ -12,7 +12,7 @@ runs() {
   echo "$COMMAND" | grep -qE "(^|[;&|(])[[:space:]]*$1"
 }
 
-for sub in "git +push" "git +reset +--hard" "git +clean +-f" "git +branch +-D" "git +checkout +\." "git +restore +\."; do
+for sub in "git +reset +--hard" "git +clean +-f" "git +branch +-D" "git +checkout +\." "git +restore +\."; do
   if runs "$sub"; then
     block "'$COMMAND' matches dangerous git operation '$sub'."
   fi
@@ -46,6 +46,18 @@ if runs "git +commit"; then
   STAGED=$(git -C "$GITDIR" diff --cached --name-only 2>/dev/null)
   if [ -n "$STAGED" ] && secret_match "$STAGED"; then
     block "staged files include a likely secret (matched by filename). Unstage it before committing."
+  fi
+fi
+
+PUSH='git( +-C +[^ ]+)? +push'
+if runs "$PUSH([^a-z-]|$)"; then
+  GITDIR=$(git_target_dir "$COMMAND")
+  BRANCH=$(git -C "${GITDIR/#\~/$HOME}" symbolic-ref --short HEAD 2>/dev/null)
+  if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
+    block "pushing from '$BRANCH' is not allowed. Create a feature branch first."
+  fi
+  if echo "$COMMAND" | grep -oE "$PUSH[^;&|)]*" | grep -qE "([ :+\"']|refs/heads/)(main|master)([ \"']|$)| --(all|mirror)( |$)"; then
+    block "pushing to main or master is not allowed."
   fi
 fi
 

@@ -7,12 +7,7 @@ description: Use whenever creating, editing, or reviewing Dockerfiles, docker-co
 
 You are writing or reviewing Docker artifacts. Apply **principle of least privilege** at every layer. The rules below are non-negotiable defaults — deviate only when the user has an explicit, stated reason, and call out the deviation.
 
-## How to use this skill
-
-1. Before writing or editing, scan the existing file (if any) for current violations and note them.
-2. Apply the rules in the relevant section below.
-3. After writing, report any rule you knowingly skipped with a one-line justification.
-4. If a linter/scanner is available locally (`hadolint`, `trivy`, `dockle`, `docker scout`), suggest running it. Do not silently skip findings.
+After writing, report any rule you knowingly skipped with a one-line justification. Run `hadolint` or `trivy` if available, and do not silently skip findings.
 
 ---
 
@@ -25,7 +20,6 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 
 ### Multi-stage builds
 - Use multi-stage builds for any compiled language or any image that needs build tooling. The final stage must contain **only runtime artifacts** — no compilers, package managers, build caches, or `.git`.
-- Name stages (`AS build`, `AS runtime`) for clarity.
 
 ### User & privileges
 - **Never run as root** in the final stage. Create a dedicated non-root user and group with a fixed, high UID/GID (e.g. `10001`). On Debian-based images:
@@ -41,7 +35,7 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 
 ### Filesystem
 - Make the image work with a **read-only root filesystem**. Write only to explicitly declared `VOLUME`s or `tmpfs` mounts.
-- Set sane `WORKDIR` (never `/`). Ensure app directories are owned by the non-root user (`COPY --chown=app:app`).
+- Set sane `WORKDIR` (never `/`). Keep app code owned by root (plain `COPY`) so a compromised process can't rewrite it; give the non-root user only the directories it writes to.
 - Add a `.dockerignore` (see **.dockerignore rules** below).
 
 ### Package management
@@ -58,19 +52,18 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 ### Secrets
 - **Never** bake secrets into images. No secrets in `ENV`, `ARG`, `COPY`, or layer history.
 - For build-time secrets, use BuildKit secrets: `RUN --mount=type=secret,id=npmrc ...`.
-- For private registries, use `--mount=type=ssh` or short-lived tokens via BuildKit, never embedded credentials.
+- For private package registries, pass short-lived tokens with `--mount=type=secret`; use `--mount=type=ssh` for private Git dependencies. Never embed credentials.
 - Audit: assume `docker history` is public. If a secret would leak there, it's wrong.
 
 ### Network & ports
 - `EXPOSE` only the ports the app actually serves. Prefer non-privileged ports (>1024) so the container can run as non-root.
-- Do not bind to `0.0.0.0` in the Dockerfile config if a more specific bind is appropriate.
 
 ### Healthcheck
 - Add a `HEALTHCHECK` for long-running services.
 
 ### Entrypoint
 - Use **exec form** (`ENTRYPOINT ["/app/bin"]`), never shell form, so signals propagate (PID 1 handles SIGTERM correctly).
-- If a shell wrapper is required, use `tini` or `dumb-init` as PID 1.
+- If a shell wrapper is required, end it with `exec "$@"` so the app receives signals. Add `tini` only if the app spawns children it doesn't reap.
 - Avoid `CMD ["sh", "-c", ...]` patterns that swallow signals.
 
 ---
@@ -89,7 +82,6 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
   ```
 - Never use `privileged: true`. Never mount the Docker socket (`/var/run/docker.sock`) unless the service's explicit job is Docker orchestration — and then call it out.
 - Set `pids_limit`, `mem_limit`, and CPU limits to prevent resource exhaustion.
-- Set `restart: unless-stopped` (or `on-failure`), not `always` for services that shouldn't auto-resurrect.
 
 ### Networking
 - Define explicit networks; do not rely on the default bridge.
@@ -107,7 +99,7 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 ### Volumes
 - Prefer named volumes over bind mounts in production compose files.
 - Bind mounts must be `:ro` unless write access is genuinely required.
-- Never bind-mount sensitive host paths (`/`, `/etc`, `/var/run/docker.sock`, `~/.ssh`, `~/.aws`).
+- Never bind-mount sensitive host paths (`/`, `/etc`, `~/.ssh`, `~/.aws`).
 
 ### Healthchecks & dependencies
 - Define `healthcheck:` for every long-running service.
@@ -151,13 +143,13 @@ Always include at minimum:
 .mypy_cache
 coverage
 .coverage
-dist
-build
 *.log
 .DS_Store
 .idea
 .vscode
-# Remove the next line if the image or build needs the README
+# Remove any of the lines below that the image or build needs
+dist
+build
 README.md
 ```
 

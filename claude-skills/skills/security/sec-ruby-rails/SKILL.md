@@ -12,7 +12,7 @@ Rails defaults are mostly safe. Look for code that opts out of them.
 - Flag `params.permit!`, and permitting `role`, `admin`, or `user_id` from users who shouldn't set them
 - Set `config.force_ssl = true` in production (HSTS and `secure` cookies)
 - Call `reset_session` on login to prevent session fixation
-- Never pass user input straight to `redirect_to`; allowlist paths or hosts
+- Never pass user input straight to `redirect_to`; use `redirect_to(url_from(params[:return_to]) || root_path)`, which rejects other hosts (Rails 7+)
 
 ## SQL
 ```ruby
