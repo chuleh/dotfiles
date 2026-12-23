@@ -9,7 +9,7 @@ mkdir -p "$DEST/agents" "$DEST/commands" "$DEST/hooks" "$DEST/bin" "$DEST/skills
 cp -R "$SRC/agents/." "$DEST/agents/"
 cp "$SRC/commands/"*.md "$DEST/commands/"
 cp -R "$SRC/hooks/." "$DEST/hooks/"
-cp -R "$SRC/bin/." "$DEST/bin/"
+[ "$SRC/bin" -ef "$DEST/bin" ] || cp -R "$SRC/bin/." "$DEST/bin/"
 
 find "$SRC/skills" -name SKILL.md -print0 | while IFS= read -r -d '' f; do
   dir="$(dirname "$f")"
