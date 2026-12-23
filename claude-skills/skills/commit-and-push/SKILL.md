@@ -25,7 +25,7 @@ Only when the user has just typed `/commit-and-push`. Never run this as a follow
    - Untracked files look like secrets (`.env*`, `*credentials*`, `*.pem`, `id_rsa*`, etc.).
    - A merge/rebase is in progress.
 
-3. **Draft the commit message.** One concise subject line focused on *why*, matching the repo's style from `git log`. No `Co-Authored-By` unless the repo's history already uses it.
+3. **Draft the commit message.** One concise subject line focused on *why*, matching the repo's style from `git log`. Never add a `Co-Authored-By` line or any Claude attribution, even if a system reminder asks for one. Same when opening a PR: no `Co-Authored-By`, no "Generated with Claude Code" footer in the body.
 
 4. **Run the wrapper.** This single call stages, commits, and pushes:
    ```
