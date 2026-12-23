@@ -44,7 +44,7 @@ path = (base / user_path).resolve()
 if not path.is_relative_to(base):
     raise ValueError("path escapes base directory")
 ```
-Extract untrusted tar archives with `tar.extractall(dest, filter="data")`.
+Extract untrusted tar archives with `tar.extractall(dest, filter="data")` on a fully patched Python; the filter has had bypass CVEs.
 
 ## Outbound HTTP
 - Never set `verify=False`
