@@ -1,91 +1,108 @@
 ---
 name: sec-pre-commit
-description: Set up security-focused pre-commit hooks (secret scanning plus IaC/code scanners) in the current repo using the pre-commit framework. Use when the user wants commit-time secret detection, to add gitleaks/tfsec/checkov/bandit/hadolint hooks, set up pre-commit, or shift security scanning left. Adapted from mattpocock/skills setup-pre-commit, retargeted to security tooling.
+description: Set up security-focused pre-commit hooks (secret scanning plus IaC/code scanners) in the current repo using the pre-commit framework. Use when the user wants commit-time secret detection, to add gitleaks/trivy/tfsec/checkov/bandit/hadolint/zizmor hooks, set up pre-commit, or shift security scanning left.
 ---
 
 # Security Pre-Commit Hooks
 
-Set up commit-time security scanning with the `pre-commit` framework (https://pre-commit.com). Secret scanning is always installed; the rest are added only for stacks actually present in the repo. This is a defense-in-depth layer that complements, not replaces, CI scanning and the `block-dangerous-git.sh` guardrail hook.
+Set up commit-time security scanning with the `pre-commit` framework (https://pre-commit.com). Always install secret scanning; add the rest only for stacks present in the repo.
 
-## 1. Detect what the repo contains
+## 1. Check the repo
 
-Check the repo before choosing hooks. Only add a scanner if its stack is present:
+- **Existing setup:** if `.pre-commit-config.yaml` exists, merge into it; never overwrite it. If `git config core.hooksPath` prints a value (Husky sets it), stop and ask: `pre-commit install` refuses to run while it is set.
+- **Tools:** `pre-commit` and `gitleaks` must be on PATH. The Terraform and Kubernetes hooks also need `trivy`; the Docker hook needs a running Docker daemon. On macOS: `brew install pre-commit gitleaks trivy`.
+- **Stacks:**
+  - `*.tf` -> `terraform_trivy`
+  - `*.py` -> `bandit`
+  - `Dockerfile*` -> `hadolint`
+  - Kubernetes manifests or Helm charts -> `trivy-kubernetes`
+  - `.github/workflows/*` -> `zizmor`
 
-- `*.tf` / `*.tfvars` -> Terraform scanners
-- `*.py` / `pyproject.toml` / `requirements*.txt` -> Python scanners
-- `Dockerfile*` / `*.dockerfile` -> Docker linter
-- `*.yaml`/`*.yml` manifests under `k8s/`, `manifests/`, `charts/`, `deploy/` -> Kubernetes scanner
-- `.github/workflows/*` -> Actions scanner
+## 2. Confirm
 
-## 2. Confirm before installing
-
-State which hooks you will add and why, then confirm with the user. Do not silently add scanners for stacks they did not ask about.
+Tell the user which hooks you will add, why, and which tools need installing. Wait for their OK.
 
 ## 3. Write `.pre-commit-config.yaml`
 
-Always include the baseline. Add the stack blocks that apply. Keep only what is relevant — do not add speculative hooks.
+Always include the baseline. Delete the stack blocks that don't apply.
 
 ```yaml
 repos:
+  # Baseline
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.21.2
+    rev: v8.30.1
     hooks:
       - id: gitleaks
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: detect-private-key
-      - id: check-added-large-files
-      - id: check-merge-conflict
+  # Terraform
   - repo: https://github.com/antonbabenko/pre-commit-terraform
-    rev: v1.96.1
+    rev: v1.110.0
     hooks:
-      - id: terraform_fmt
-      - id: terraform_validate
       - id: terraform_trivy
-      - id: terraform_checkov
+  # Python
   - repo: https://github.com/PyCQA/bandit
-    rev: 1.7.10
+    rev: 1.9.4
     hooks:
       - id: bandit
-        args: ["-c", "pyproject.toml"]
-  - repo: https://github.com/hadolint/hadolint
-    rev: v2.13.1
+  # Docker: local hook, because upstream's hadolint-docker uses an untagged image
+  - repo: local
     hooks:
-      - id: hadolint-docker
+      - id: hadolint
+        name: hadolint
+        language: docker_image
+        types: [dockerfile]
+        entry: ghcr.io/hadolint/hadolint:v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569 hadolint
+  # Kubernetes and Helm: Trivy finds manifests and renders charts itself
+  - repo: local
+    hooks:
+      - id: trivy-kubernetes
+        name: trivy (kubernetes, helm)
+        language: system
+        files: \.(ya?ml|tpl)$
+        pass_filenames: false
+        entry: trivy config --exit-code 1 --severity HIGH,CRITICAL --misconfig-scanners kubernetes,helm .
+  # GitHub Actions
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
 ```
 
-For Kubernetes manifests, add `bridgecrewio/checkov` (`id: checkov`) scoped to the manifest paths; for `.github/workflows`, add `rhysd/actionlint`.
+- **Bandit:** add `args: ["-c", "pyproject.toml"]` only if that file has a `[tool.bandit]` section; a missing file is an error.
 
 ## 4. Pin to commit SHAs
 
-CLAUDE.md forbids floating versions. The `rev` values above are tags at authoring time and may be stale. After writing the file, look up the latest released tag for each repo, then freeze to immutable SHAs:
+Tags can be moved, so freeze every `rev` to a full commit SHA:
 
 ```bash
 pre-commit autoupdate --freeze
 ```
 
-This rewrites each `rev` to a full commit SHA with the tag in a trailing comment.
+This also moves each hook to the newest tag on the repo's default branch, which can be older than the latest release (gitleaks v8.30.1 became v8.30.0). Review the diff; to keep a newer tag, set `rev` to its commit SHA by hand. It skips `repo: local`: update the hadolint tag and digest by hand. Trivy runs whatever version is installed, so pin it in CI.
 
-## 5. Install and smoke-test
+## 5. Install and scan
 
 ```bash
 pre-commit install
 pre-commit run --all-files
+gitleaks git --redact .
 ```
 
-Triage findings with the user. Real secrets must be removed from history, not just unstaged — flag this and stop if `gitleaks` fires on committed content.
+The last command is required: the gitleaks hook only scans staged changes, so `--all-files` does not find secrets that are already committed.
+
+Triage findings with the user. If a real secret was committed, stop and tell them to:
+1. **Revoke and rotate it now.** Treat it as compromised, even in a private repo.
+2. Then decide whether to rewrite history. That alone is not a fix: clones, forks, and caches keep the old commits.
 
 ## 6. Verify
 
-- [ ] `.pre-commit-config.yaml` exists with `gitleaks` + `detect-private-key`
-- [ ] Every `rev` is a pinned SHA (no branch names, no `latest`)
+- [ ] Existing hooks are still in `.pre-commit-config.yaml`
+- [ ] Every remote `rev` is a commit SHA, and the hadolint image has a digest
 - [ ] Only stacks present in the repo have scanners
-- [ ] `pre-commit install` created `.git/hooks/pre-commit`
-- [ ] `pre-commit run --all-files` completes and findings are triaged
+- [ ] `pre-commit install` succeeded
+- [ ] The `--all-files` run and the history scan both completed, and findings are triaged
 
-## Notes
-
-- Secret scanning is name- and content-based here; the `block-dangerous-git.sh` hook is name-based only. They are complementary.
-- `pre-commit` is language-agnostic, which is why it is preferred over Husky for this multi-stack security context.
-- Local hooks can be bypassed with `git commit --no-verify`. Keep the same scanners in CI so the control is enforced where it cannot be skipped.
+Hooks can be bypassed with `git commit --no-verify`, so run the same scanners in CI.

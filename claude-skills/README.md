@@ -103,13 +103,13 @@ The verbose, example-heavy security guidance that used to live in CLAUDE.md live
 
 | Skill | Loads when working on | Notes |
 |---|---|---|
-| `sec-kubernetes` | K8s manifests, Helm charts, kustomize, Pod/RBAC specs | CIS/NSA hardening checklist + self-check |
+| `sec-kubernetes` | K8s manifests, Helm charts, kustomize, Pod/RBAC specs | Pod Security, RBAC, network and secrets hardening |
 | `sec-terraform` | `.tf` files, modules, backend/provider config | least-privilege, secure-by-default checklist |
 | `sec-docker` | Dockerfiles, docker-compose, `.dockerignore` | CIS Docker Benchmark hardening |
 | `sec-python` | Python code, `requirements.txt`, subprocess/SQL | |
 | `sec-ruby-rails` | Ruby/Rails code | |
-| `sec-github-actions` | `.github/workflows` YAML, actions, CODEOWNERS | supply-chain + least-privilege checklist |
-| `sec-pre-commit` | setting up commit-time secret/IaC scanning | |
+| `sec-github-actions` | `.github/workflows` YAML, actions | supply-chain + least-privilege rules |
+| `sec-pre-commit` | setting up commit-time secret/IaC scanning | adapted from mattpocock/skills `setup-pre-commit` |
 | `commit-and-push` | `/commit-and-push` — stage, commit, push via allowlisted `bin/` wrapper | not security; general workflow |
 
 The `sec-` prefix groups them and avoids name collision with the `terraform-security` and `cloud-security-k8s` *agents* (agents and skills are separate namespaces, but the prefix keeps the human-facing names distinct).

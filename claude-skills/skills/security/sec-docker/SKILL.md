@@ -11,7 +11,7 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 
 1. Before writing or editing, scan the existing file (if any) for current violations and note them.
 2. Apply the rules in the relevant section below.
-3. After writing, run the **Self-check** at the bottom and report any rule you knowingly skipped with a one-line justification.
+3. After writing, report any rule you knowingly skipped with a one-line justification.
 4. If a linter/scanner is available locally (`hadolint`, `trivy`, `dockle`, `docker scout`), suggest running it. Do not silently skip findings.
 
 ---
@@ -28,12 +28,13 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 - Name stages (`AS build`, `AS runtime`) for clarity.
 
 ### User & privileges
-- **Never run as root** in the final stage. Create a dedicated non-root user and group with a fixed, high UID/GID (e.g. `10001`):
+- **Never run as root** in the final stage. Create a dedicated non-root user and group with a fixed, high UID/GID (e.g. `10001`). On Debian-based images:
   ```dockerfile
   RUN groupadd --system --gid 10001 app \
    && useradd  --system --uid 10001 --gid app --no-create-home --shell /sbin/nologin app
   USER 10001:10001
   ```
+  Alpine has no `groupadd`/`useradd`: use `addgroup`/`adduser`. Distroless has no shell for `RUN`: use its built-in `nonroot` user (`USER 65532:65532`).
 - Use **numeric** `USER` (not name) so Kubernetes `runAsNonRoot` checks pass.
 - Do not use `sudo`, `setuid`/`setgid` binaries, or `--privileged`-requiring features.
 - Drop capabilities at runtime; never add them in image metadata.
@@ -41,7 +42,7 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 ### Filesystem
 - Make the image work with a **read-only root filesystem**. Write only to explicitly declared `VOLUME`s or `tmpfs` mounts.
 - Set sane `WORKDIR` (never `/`). Ensure app directories are owned by the non-root user (`COPY --chown=app:app`).
-- Add a `.dockerignore` covering at minimum: `.git`, `.env*`, `node_modules`, `__pycache__`, `*.pem`, `*.key`, `id_rsa*`, `.aws`, `.ssh`, `.terraform`, `coverage/`, build outputs, IDE folders.
+- Add a `.dockerignore` (see **.dockerignore rules** below).
 
 ### Package management
 - Combine `apt-get update` + `install` in **one** `RUN`, with `--no-install-recommends`, and clean lists in the same layer:
@@ -51,7 +52,7 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
    && rm -rf /var/lib/apt/lists/*
   ```
 - Pin package versions where feasible (`pkg=1.2.3-4`).
-- For language package managers: use lockfiles and reproducible installs (`npm ci`, `pip install --require-hashes -r requirements.txt`, `bundle install --frozen`, `go mod download` with `GOFLAGS=-mod=readonly`).
+- For language package managers: use lockfiles and reproducible installs (`npm ci`, `pip install --require-hashes -r requirements.txt`, `BUNDLE_FROZEN=true bundle install`, `go mod download` with `GOFLAGS=-mod=readonly`).
 - Remove package-manager caches (`pip --no-cache-dir`, `npm cache clean --force`, `apk --no-cache`).
 
 ### Secrets
@@ -64,18 +65,13 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 - `EXPOSE` only the ports the app actually serves. Prefer non-privileged ports (>1024) so the container can run as non-root.
 - Do not bind to `0.0.0.0` in the Dockerfile config if a more specific bind is appropriate.
 
-### Healthcheck & metadata
+### Healthcheck
 - Add a `HEALTHCHECK` for long-running services.
-- Add OCI labels: `org.opencontainers.image.source`, `.revision`, `.version`, `.licenses`, `.title`, `.description`.
 
 ### Entrypoint
 - Use **exec form** (`ENTRYPOINT ["/app/bin"]`), never shell form, so signals propagate (PID 1 handles SIGTERM correctly).
 - If a shell wrapper is required, use `tini` or `dumb-init` as PID 1.
 - Avoid `CMD ["sh", "-c", ...]` patterns that swallow signals.
-
-### Layer hygiene
-- Order instructions from least-frequently-changed to most-frequently-changed (base → system deps → language deps → app code) for cache efficiency.
-- One logical concern per `RUN`. Avoid both giant monolithic `RUN`s and excessive layer fragmentation.
 
 ---
 
@@ -121,27 +117,36 @@ You are writing or reviewing Docker artifacts. Apply **principle of least privil
 
 ## .dockerignore rules
 
+Patterns match from the context root only, so prefix with `**/` to cover subdirectories. Comments must be on their own line.
+
 Always include at minimum:
 ```
 .git
 .gitignore
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-id_rsa*
-.ssh
-.aws
-.gcloud
-.azure
-.terraform
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_rsa*
+**/id_ecdsa*
+**/id_ed25519*
+**/.npmrc
+**/.pypirc
+**/.netrc
+**/.ssh
+**/.aws
+**/.gcloud
+**/.azure
+**/.terraform
 .terraform.lock.hcl
-node_modules
-__pycache__
-*.pyc
-.venv
-venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.venv
+**/venv
 .pytest_cache
 .mypy_cache
 coverage
@@ -152,38 +157,16 @@ build
 .DS_Store
 .idea
 .vscode
-README.md   # unless intentionally shipped
+# Remove the next line if the image or build needs the README
+README.md
 ```
 
 ---
 
-## Anti-patterns — reject on sight
+## Also reject on sight
 
-- `FROM ubuntu:latest` / `FROM node` (unpinned)
-- Missing `USER` directive (defaults to root)
-- `USER root` in the final stage
 - `chmod 777` anywhere
 - `ADD http://...` (use `COPY` + verified download with checksum, or a build stage that fetches and verifies)
 - `curl ... | sh` / `wget ... | bash` without checksum verification
-- Secrets in `ENV` or `ARG` that persist into the final image
-- `docker.sock` mounted into application containers
-- `privileged: true`
 - `network_mode: host` without explicit justification
 - Running package managers (`apt`, `apk`, `pip`, `npm`) at container **runtime** (entrypoint)
-
----
-
-## Self-check (run mentally before declaring done)
-
-- [ ] Base image pinned (digest or specific minor tag, never `latest`)
-- [ ] Multi-stage build if any build tooling is involved
-- [ ] Non-root `USER` with numeric UID, set in final stage
-- [ ] No secrets in image layers or compose env vars
-- [ ] `.dockerignore` present and covers secrets/VCS/build artifacts
-- [ ] Package installs pinned, `--no-install-recommends`, caches cleaned in same layer
-- [ ] `ENTRYPOINT`/`CMD` in exec form
-- [ ] Compose: `no-new-privileges`, `cap_drop: [ALL]`, `read_only: true`, resource limits, no socket mount, no `privileged`
-- [ ] Healthcheck defined for long-running services
-- [ ] Suggested running `hadolint` / `trivy` / `docker scout` if not already in CI
-
-When reporting completion, explicitly list any rule you intentionally skipped and why.
