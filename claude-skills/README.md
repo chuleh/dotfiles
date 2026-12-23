@@ -66,12 +66,14 @@ Because it is always loaded, it competes for context budget. It is deliberately 
 
 An **agent** (also called a subagent) runs as a **separate context window** with its own system prompt, its own tool allowlist, and its own model. It does a unit of work independently and returns a summary to the main conversation, keeping the main context clean.
 
-Two custom security agents are defined:
+Four custom security agents are defined:
 
 | Agent | Purpose | Tools |
 |---|---|---|
-| `cloud-security-k8s` | Docker images, Kubernetes manifests, Helm charts, container hardening | all tools |
+| `cloud-security-k8s` | Docker images, Kubernetes manifests, Helm charts, container hardening | Read, Write, Edit, Glob, Grep, Bash |
 | `terraform-security` | Terraform / IaC security for GCP, AWS, provider-agnostic modules | Read, Write, Edit, Glob, Grep, Bash |
+| `rails-security` | Ruby on Rails application security | Read, Write, Edit, Glob, Grep, Bash |
+| `python-security` | Python application and script security | Read, Write, Edit, Glob, Grep, Bash |
 
 **Frontmatter that matters:**
 
@@ -81,17 +83,18 @@ name: terraform-security
 description: Secure infrastructure specialist for Terraform...
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: inherit
+skills:
+  - sec-terraform
 ---
 ```
 
 - `model: inherit` means the agent uses **whatever model the session is running**. Opus session -> Opus agent; Sonnet session -> Sonnet agent. (Previously these were hardcoded to `opus`.)
+- `skills` preloads the full text of the matching `sec-*` skills when the agent starts. The detailed rules live there, so install agents and skills together.
 - The `description` is what Claude matches against to decide whether to delegate. There is no file-pattern trigger — the tendency to fire "when editing K8s files" is a *consequence of the description wording*, not a rule.
 
 **How an agent gets used:**
 - **Auto-delegation** — Claude reads your request, sees it matches the description, and spawns the agent.
 - **Explicit** — you say "use the cloud-security-k8s agent to…", or run a slash command (below).
-
-- **Files:** `agents/cloud-security-k8s.md`, `agents/terraform-security.md`
 
 ---
 
@@ -112,7 +115,7 @@ The verbose, example-heavy security guidance that used to live in CLAUDE.md live
 | `sec-pre-commit` | setting up commit-time secret/IaC scanning | adapted from mattpocock/skills `setup-pre-commit` |
 | `commit-and-push` | `/commit-and-push` — stage, commit, push via allowlisted `bin/` wrapper | not security; general workflow |
 
-The `sec-` prefix groups them and avoids name collision with the `terraform-security` and `cloud-security-k8s` *agents* (agents and skills are separate namespaces, but the prefix keeps the human-facing names distinct).
+The `sec-` prefix groups them and avoids name collision with the security *agents* (agents and skills are separate namespaces, but the prefix keeps the human-facing names distinct).
 
 **How a skill gets used:**
 - **Auto** — Claude matches your work against the description and loads it.
@@ -139,18 +142,18 @@ Auto-delegation is reliable but never *guaranteed* — it is a heuristic. Slash 
 |---|---|
 | `/k8s-audit [target]` | Spawns the `cloud-security-k8s` agent to review the target |
 | `/tf-audit [target]` | Spawns the `terraform-security` agent to review the target |
+| `/rails-audit [target]` | Spawns the `rails-security` agent to review the target |
+| `/python-audit [target]` | Spawns the `python-security` agent to review the target |
 
 Each body explicitly instructs delegation (e.g. "Use the cloud-security-k8s subagent to review $ARGUMENTS… do not do the work yourself"). `$ARGUMENTS` is replaced with whatever you type after the command.
 
 > Caveat: a command still routes through Claude to actually call the spawn tool — there is no model-bypassing binding. But the explicit wording makes it effectively deterministic.
 
-- **Files:** `commands/k8s-audit.md`, `commands/tf-audit.md`
-
 ---
 
 ## 5. The "summoned" hook — spawn notifications
 
-Hooks are commands the Claude Code harness runs at lifecycle events (the harness executes them, not Claude). A `PreToolUse` hook on the `Task` matcher prints a notification whenever one of the security agents spawns.
+Hooks are commands the Claude Code harness runs at lifecycle events (the harness executes them, not Claude). A `PreToolUse` hook on the `Agent` matcher prints a notification whenever one of the security agents spawns.
 
 Configured in `settings.json`:
 
@@ -158,11 +161,11 @@ Configured in `settings.json`:
 "hooks": {
   "PreToolUse": [
     {
-      "matcher": "Task",
+      "matcher": "Agent",
       "hooks": [
         {
           "type": "command",
-          "command": "jq -c 'if (.tool_input.subagent_type | IN(\"cloud-security-k8s\",\"terraform-security\")) then {systemMessage:\"\\(.tool_input.subagent_type) summoned\"} else empty end'"
+          "command": "jq -c 'if (.tool_input.subagent_type | IN(\"cloud-security-k8s\",\"terraform-security\",\"rails-security\",\"python-security\")) then {systemMessage:\"\\(.tool_input.subagent_type) summoned\"} else empty end'"
         }
       ]
     }
@@ -171,11 +174,9 @@ Configured in `settings.json`:
 ```
 
 How it works:
-- The hook fires on **every** agent spawn (the `Task` matcher is tool-wide).
-- The `jq` guard emits a `systemMessage` of `<agent> summoned` **only** when `subagent_type` is one of the two security agents.
+- The hook fires on **every** agent spawn (the `Agent` matcher is tool-wide).
+- The `jq` guard emits a `systemMessage` of `<agent> summoned` **only** when `subagent_type` is one of the four security agents.
 - For any other agent (`Explore`, `general-purpose`, etc.) it produces `empty` — no output, silent.
-
-So you see `cloud-security-k8s summoned` or `terraform-security summoned` and nothing else.
 
 > The agent names are **hardcoded** in the `IN(...)` list. If you add or rename a security agent, update that list (see Maintenance).
 
@@ -215,7 +216,9 @@ It is name-based, not content-based — it complements, not replaces, a real sec
 │   └── commit-and-push.sh        # allowlisted stage+commit+push wrapper -> ~/.claude/bin/
 ├── agents/
 │   ├── cloud-security-k8s.md      # K8s/container agent  (model: inherit)
-│   └── terraform-security.md      # Terraform agent      (model: inherit)
+│   ├── terraform-security.md      # Terraform agent      (model: inherit)
+│   ├── rails-security.md          # Rails agent          (model: inherit)
+│   └── python-security.md         # Python agent         (model: inherit)
 ├── skills/
 │   ├── security/
 │   │   ├── sec-kubernetes/SKILL.md
@@ -229,7 +232,9 @@ It is name-based, not content-based — it complements, not replaces, a real sec
 │   └── commit-and-push/SKILL.md       # /commit-and-push — uses bin/ wrapper
 └── commands/
     ├── k8s-audit.md               # /k8s-audit -> cloud-security-k8s
-    └── tf-audit.md                # /tf-audit  -> terraform-security
+    ├── tf-audit.md                # /tf-audit  -> terraform-security
+    ├── rails-audit.md             # /rails-audit -> rails-security
+    └── python-audit.md            # /python-audit -> python-security
 ```
 
 Everything here installs under `~/.claude/`. Personal files (`settings.json`, `settings.local.json`, `projects/`, backups, runtime state) are deliberately excluded — see `.gitignore`.
@@ -240,7 +245,7 @@ Everything here installs under `~/.claude/`. Personal files (`settings.json`, `s
 
 **Add a new skill:** create `skills/<name>/SKILL.md` with `name` + `description` frontmatter and the body. Write a trigger-rich description so it auto-loads. Add a pointer line in `CLAUDE.md`'s skills block if it is security-relevant.
 
-**Add a new agent:** create `agents/<name>.md` with `name`, `description`, optional `tools`, and `model: inherit`. If you want it announced on spawn, add its name to the hook's `IN(...)` list in `settings.example.json` (and your own `~/.claude/settings.json`). Optionally add a `/`-command in `commands/` to force-spawn it.
+**Add a new agent:** create `agents/<name>.md` with `name`, `description`, optional `tools`, optional `skills` to preload, and `model: inherit`. If you want it announced on spawn, add its name to the hook's `IN(...)` list in `settings.example.json` (and your own `~/.claude/settings.json`). Optionally add a `/`-command in `commands/` to force-spawn it.
 
 **Rename/remove a security agent:** update the `IN(...)` allowlist in `settings.example.json` and your own `~/.claude/settings.json`, plus any matching slash command.
 

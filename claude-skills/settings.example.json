@@ -7,11 +7,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Task",
+        "matcher": "Agent",
         "hooks": [
           {
             "type": "command",
-            "command": "jq -c 'if (.tool_input.subagent_type | IN(\"cloud-security-k8s\",\"terraform-security\")) then {systemMessage:\"\\(.tool_input.subagent_type) summoned\"} else empty end'"
+            "command": "jq -c 'if (.tool_input.subagent_type | IN(\"cloud-security-k8s\",\"terraform-security\",\"rails-security\",\"python-security\")) then {systemMessage:\"\\(.tool_input.subagent_type) summoned\"} else empty end'"
           }
         ]
       },
