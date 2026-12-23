@@ -14,7 +14,7 @@ Run the installer, which copies everything into your personal Claude Code config
 ./install.sh
 ```
 
-It copies `agents/`, `commands/*.md`, `hooks/`, and `bin/`, and installs skills **flat** into `~/.claude/skills/<name>/` regardless of how they're grouped in the repo (`skills/security/`, `skills/engineering/`). Each skill is replaced cleanly on re-run. It skips `CLAUDE.md` if you already have one (merge it yourself) and never touches `settings.json`. Override the target with `CLAUDE_HOME=/path ./install.sh`.
+It copies `agents/`, `commands/*.md`, `hooks/`, and `bin/`, and installs skills **flat** into `~/.claude/skills/<name>/` regardless of how they're grouped in the repo (`skills/security/`, `skills/engineering/`, `skills/productivity/`). Each skill is replaced cleanly on re-run. It skips `CLAUDE.md` if you already have one (merge it yourself) and never touches `settings.json`. Override the target with `CLAUDE_HOME=/path ./install.sh`.
 
 Then merge `settings.example.json` into your own `~/.claude/settings.json` — do not overwrite the whole file, as your settings hold personal preferences:
 - the two hooks (under `hooks.PreToolUse`) — summon announcer + git guardrail. See the hook section below.
@@ -34,8 +34,8 @@ Everything in this setup comes down to *what is in Claude's context, and when*. 
 |---|---|---|---|
 | **`CLAUDE.md`** | The entire file | Always (every session) | Loaded unconditionally at session start |
 | **Agents** (`agents/`) | Only `name` + `description` | When the agent is **spawned** | Description relevance (Claude decides) or explicit invocation |
-| **Skills** (`skills/`) | Only `name` + `description` | When the skill is **invoked** | Description relevance (Claude decides) or `/name` |
-| **Slash commands** (`commands/`) | Nothing | When you type `/name` | You, explicitly |
+| **Skills** (`skills/`) | Only `name` + `description` (nothing if `disable-model-invocation: true`) | When the skill is **invoked** | Description relevance (Claude decides) or `/name` |
+| **Slash commands** (`commands/`) | Only `name` + `description` | When the command is **invoked** | You (`/name`), or description relevance |
 
 Two things follow from this:
 
@@ -191,15 +191,15 @@ A second `PreToolUse` hook, on the `Bash` matcher, runs `hooks/block-dangerous-g
 
 What it blocks:
 - **Pushes to `main`/`master`** — from those branches, naming them as the target, or with `--all`/`--mirror`. Feature-branch pushes are allowed, including `--force`.
-- **Destructive git ops** — `reset --hard`, `clean -f`/`-fd`, `branch -D`, `checkout .`, `restore .`.
+- **Destructive git ops** — `reset --hard`, `clean -f` in any flag order, `branch -D`, `checkout .`, `restore .`. Global options (`git -C dir`, `git -c k=v`) and `VAR=x` prefixes don't bypass any of these checks.
 - **Commits to `main`/`master`** — checks the current branch on `git commit` and blocks it (your CLAUDE.md forbids working on main/master).
-- **Secret-bearing files** — blocks `git add`/`git commit` of likely secrets matched by filename (`.env` and variants except `.env.example`/`.sample`/`.template`/`.dist`/`.defaults`; `*.pem`/`*.key`/`*.p12`/`*.pfx`/`*.keystore`/`*.jks`; `id_rsa`/`id_dsa`/`id_ecdsa`/`id_ed25519`; `*credentials*`, `client_secret*`, `*service-account*.json`). On `git commit` it also scans the staged file list (`git diff --cached --name-only`), catching secrets staged via `git add .`.
+- **Secret-bearing files** — blocks `git add`/`git commit` of likely secrets matched by filename (`.env` and variants except `.env.example`/`.sample`/`.template`/`.dist`/`.defaults`; `*.pem`/`*.key`/`*.p12`/`*.pfx`/`*.keystore`/`*.jks`/`*.kdbx`/`*.asc`; `secret(s).yml`/`.json`/`.toml`/`.txt`; `id_rsa`/`id_dsa`/`id_ecdsa`/`id_ed25519`; `*credentials*`, `client_secret*`, `*service-account*.json`; encrypted `*.yml.enc` is allowed). `git add` is checked by the paths it names; `git commit` by the changed tracked and staged files, not the message. `git add . && git commit` in one command is not caught, because nothing is staged yet when the hook runs. `bin/commit-and-push.sh` runs this same check after staging.
 
 It is name-based, not content-based — it complements, not replaces, a real secret scanner (gitleaks/trufflehog) in pre-commit/CI.
 
 - **Ships in:** `hooks/block-dangerous-git.sh` (copy to `~/.claude/hooks/`) plus the `Bash` matcher in `settings.example.json` (merge into your own `~/.claude/settings.json`).
-- **Customize:** edit `DANGEROUS_PATTERNS` or the `secret_match` regexes in the script.
-- **Test:** `echo '{"tool_input":{"command":"git push origin main"}}' | ~/.claude/hooks/block-dangerous-git.sh` should exit `2`.
+- **Customize:** edit the destructive-operation list or the `secret_match` regexes in the script.
+- **Test:** run `./test.sh`. For the installed copy, `echo '{"tool_input":{"command":"git push origin main"}}' | ~/.claude/hooks/block-dangerous-git.sh` should exit `2`.
 
 ---
 
@@ -210,6 +210,7 @@ It is name-based, not content-based — it complements, not replaces, a real sec
 ├── CLAUDE.md                      # always-on instructions (lean) -> ~/.claude/CLAUDE.md
 ├── README.md                      # this file
 ├── settings.example.json         # summoned + git-guardrails hooks to merge into ~/.claude/settings.json
+├── test.sh                       # tests for the git hook and commit-and-push wrapper
 ├── .gitignore                    # excludes all personal/runtime state
 ├── hooks/
 │   └── block-dangerous-git.sh    # PreToolUse(Bash) guardrail -> ~/.claude/hooks/
@@ -230,6 +231,7 @@ It is name-based, not content-based — it complements, not replaces, a real sec
 │   │   ├── sec-github-actions/SKILL.md
 │   │   └── sec-pre-commit/SKILL.md    # set up commit-time secret/IaC scanning
 │   ├── engineering/                   # non-security workflow skills
+│   ├── productivity/                  # grilling, grill-me, handoff, teach, writing-great-skills
 │   └── commit-and-push/SKILL.md       # /commit-and-push — uses bin/ wrapper
 └── commands/
     ├── k8s-audit.md               # /k8s-audit -> cloud-security-k8s
@@ -252,6 +254,6 @@ Everything here installs under `~/.claude/`. Personal files (`settings.json`, `s
 
 **Change the always-on rules:** edit `CLAUDE.md`. Keep it lean — push verbose, stack-specific detail into a skill instead.
 
-**Tune the git guardrails:** edit `hooks/block-dangerous-git.sh` — add/remove entries in `DANGEROUS_PATTERNS`, or adjust the `secret_match` regexes for your secret-file naming. Re-test with the one-liner in the git-guardrails hook section.
+**Tune the git guardrails:** edit `hooks/block-dangerous-git.sh` — add/remove entries in the destructive-operation list, or adjust the `secret_match` regexes for your secret-file naming. Re-test with `./test.sh`.
 
 **Verify a change:** configuration is read at session start, so changes apply in a **fresh session** (or after `/clear`). To confirm a hook fires, temporarily prefix its command with a sentinel write (e.g. `tee -a /tmp/x.log | …`), trigger it, inspect the file, then revert.
