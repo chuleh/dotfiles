@@ -8,51 +8,60 @@ block() {
   exit 2
 }
 
+VALUE="(\"[^\"]*\"|'[^']*'|[^[:space:]]+)"
+GIT="git( +(-C|-c|--git-dir|--work-tree|--namespace) +$VALUE| +-[^[:space:]]+)*"
+ARGS='([^;&|]* )?'
+DOT='\./?([[:space:];&|)]|$)'
+
 runs() {
-  echo "$COMMAND" | grep -qE "(^|[;&|(])[[:space:]]*$1"
+  echo "$COMMAND" | grep -qE "(^|[;&|(])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=$VALUE? +)*$GIT +$1"
 }
 
-for sub in "git +reset +--hard" "git +clean +-f" "git +branch +-D" "git +checkout +\." "git +restore +\."; do
+for sub in \
+  "reset +$ARGS--hard" \
+  "clean +$ARGS(-[a-zA-Z]*f|--force)" \
+  "branch +$ARGS-[a-zA-Z]*D" \
+  "checkout +$ARGS$DOT" \
+  "restore +((-W|--worktree|--|--source=$VALUE|(-s|--source) +$VALUE) +)*$DOT"; do
   if runs "$sub"; then
-    block "'$COMMAND' matches dangerous git operation '$sub'."
+    block "'$COMMAND' contains a destructive git operation."
   fi
 done
 
 secret_match() {
-  echo "$1" | grep -qiE '\.(pem|key|p12|pfx|keystore|jks)([^a-z]|$)|(^|[/ ])id_(rsa|dsa|ecdsa|ed25519)([^a-z]|$)|credentials|client_secret|service[-_]account[^ ]*\.json' && return 0
-  echo "$1" | grep -iE '(^|[/ ])\.env[^ ]*' | grep -qvE '\.env\.(example|sample|template|dist|defaults)' && return 0
-  return 1
+  tr -s "[:space:]\"'" '\n' |
+    grep -viE '\.env\.(example|sample|template|dist|defaults)$|\.yml\.enc$' |
+    grep -qiE '\.(pem|key|p12|pfx|keystore|jks|kdbx|asc)$|(^|/)id_(rsa|dsa|ecdsa|ed25519)([^a-z]|$)|(^|/)\.env|credentials|client_secret|(^|/)secrets?\.(ya?ml|json|toml|txt)$|service[-_]account.*\.json$'
 }
 
 git_target_dir() {
   local dir
-  dir=$(echo "$1" | grep -oE 'git +-C +[^ ]+' | head -1 | sed -E 's/git +-C +//')
-  [ -n "$dir" ] && { echo "$dir"; return; }
-  dir=$(echo "$1" | grep -oE '(^|&&|;) *cd +[^ ]+' | head -1 | sed -E 's/.*cd +//')
-  [ -n "$dir" ] && { echo "$dir"; return; }
-  echo "."
+  dir=$(echo "$COMMAND" | grep -oE "$GIT" | grep -oE -- "-C +$VALUE" | head -1 | sed -E 's/^-C +//')
+  [ -n "$dir" ] || dir=$(echo "$COMMAND" | grep -oE "(^|&&|;) *cd +$VALUE" | head -1 | sed -E 's/.*cd +//')
+  dir=$(echo "${dir:-.}" | tr -d "\"';")
+  echo "${dir/#\~/$HOME}"
 }
 
-if runs "git +(add|commit)" && secret_match "$COMMAND"; then
-  block "'$COMMAND' looks like it stages or commits a secret-bearing file (.env, key/cert, credentials)."
+if runs "add([[:space:]]|$)" && echo "$COMMAND" | grep -oE "$GIT +add[^;&|]*" | secret_match; then
+  block "'$COMMAND' looks like it stages a secret-bearing file (.env, key/cert, credentials)."
 fi
 
-if runs "git +commit"; then
-  GITDIR=$(git_target_dir "$COMMAND")
+if runs "commit([^a-z-]|$)"; then
+  GITDIR=$(git_target_dir)
   BRANCH=$(git -C "$GITDIR" symbolic-ref --short HEAD 2>/dev/null)
   if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
     block "committing directly to '$BRANCH' is not allowed. Create a feature branch first."
   fi
-  STAGED=$(git -C "$GITDIR" diff --cached --name-only 2>/dev/null)
-  if [ -n "$STAGED" ] && secret_match "$STAGED"; then
-    block "staged files include a likely secret (matched by filename). Unstage it before committing."
+  BASE=HEAD
+  git -C "$GITDIR" rev-parse -q --verify HEAD >/dev/null 2>&1 || BASE=--cached
+  if git -C "$GITDIR" diff "$BASE" --name-only --diff-filter=d 2>/dev/null | secret_match; then
+    block "changed files include a likely secret (matched by filename). Unstage or remove it before committing."
   fi
 fi
 
-PUSH='git( +-C +[^ ]+)? +push'
-if runs "$PUSH([^a-z-]|$)"; then
-  GITDIR=$(git_target_dir "$COMMAND")
-  BRANCH=$(git -C "${GITDIR/#\~/$HOME}" symbolic-ref --short HEAD 2>/dev/null)
+PUSH="$GIT +push"
+if runs "push([^a-z-]|$)"; then
+  BRANCH=$(git -C "$(git_target_dir)" symbolic-ref --short HEAD 2>/dev/null)
   if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
     block "pushing from '$BRANCH' is not allowed. Create a feature branch first."
   fi

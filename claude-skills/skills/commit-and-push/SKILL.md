@@ -1,6 +1,7 @@
 ---
 name: commit-and-push
 description: Stage all changed and new files, commit them, and push to origin on the current branch. ONLY invoke when the user explicitly types /commit-and-push — never as part of an auto-run workflow.
+disable-model-invocation: true
 ---
 
 # Commit and Push
@@ -20,7 +21,7 @@ Only when the user has just typed `/commit-and-push`. Never run this as a follow
    - `git branch --show-current` — confirm branch
 
 2. **Sanity checks.** Stop and ask the user before continuing if:
-   - Working tree is clean (nothing to do).
+   - Working tree is clean and nothing is unpushed. If a commit is unpushed (e.g. after a failed push), run the wrapper: it only pushes.
    - Branch is `main`/`master` (the wrapper will refuse anyway).
    - Untracked files look like secrets (`.env*`, `*credentials*`, `*.pem`, `id_rsa*`, etc.).
    - A merge/rebase is in progress.
